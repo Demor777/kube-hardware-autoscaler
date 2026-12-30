@@ -274,13 +274,20 @@ async fn validate(
     Json(resp.into_review())
 }
 
+/// A server configuration on aws-lc-rs with rustls's default TLS versions.
+fn tls_config() -> Result<rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier>, rustls::Error> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    rustls::ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions()
+}
+
 /// Serves the webhook over TLS until the process exits.
 pub async fn serve(addr: SocketAddr, tls: &Tls, nodes: Store<Node>) -> anyhow::Result<()> {
     let certs = CertificateDer::pem_slice_iter(tls.cert_pem.as_bytes())
         .collect::<Result<Vec<_>, _>>()
         .context("webhook certificate")?;
     let key = PrivateKeyDer::from_pem_slice(tls.key_pem.as_bytes()).context("webhook key")?;
-    let config = rustls::ServerConfig::builder()
+    let config = tls_config()
+        .context("webhook TLS versions")?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .context("webhook TLS config")?;
@@ -461,12 +468,12 @@ mod tests {
         assert!(tls.ca_pem.starts_with("-----BEGIN CERTIFICATE-----"));
         assert!(tls.key_pem.contains("PRIVATE KEY"));
         assert!(not_after > Utc::now() + chrono::Duration::days(365 * 4));
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let certs: Vec<_> = CertificateDer::pem_slice_iter(tls.cert_pem.as_bytes())
             .collect::<Result<_, _>>()
             .unwrap();
         let key = PrivateKeyDer::from_pem_slice(tls.key_pem.as_bytes()).unwrap();
-        rustls::ServerConfig::builder()
+        tls_config()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(certs, key)
             .unwrap();
